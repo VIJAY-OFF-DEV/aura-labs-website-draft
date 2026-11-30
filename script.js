@@ -1,13 +1,16 @@
 /* =========================================================
-   AURA LABS | script.js
+   AURA LABS | script.js (performance-optimised)
    Vanilla JavaScript, no libraries.
-   Covers: navigation, smooth scrolling, scroll reveal,
-   counters, service cards, 3D hover effects and the
-   contact form (validation, sanitising, honeypot, rate limit).
    ========================================================= */
 
 (function () {
   'use strict';
+
+  // ====== SETTINGS ======
+  // Paste your Formspree endpoint below (the part after formspree.io/f/).
+  var FORM_ENDPOINT = 'https://formspree.io/f/xoedoley';
+  var CONTACT_EMAIL = 'auralab.off@gmail.com';
+  // ======================
 
   var doc = document;
   var root = doc.documentElement;
@@ -22,27 +25,28 @@
   var yearEl = $('#year');
   if (yearEl) { yearEl.textContent = new Date().getFullYear(); }
 
-  /* ---------- 2. Header state and scroll progress ---------- */
+  /* ---------- 2. Header state and scroll progress (one update per frame) ---------- */
   var header = $('#siteHeader');
   var progress = $('#scrollProgress');
-  var ticking = false;
+  var scrollQueued = false;
 
-  function updateOnScroll() {
+  function onScroll() {
+    scrollQueued = false;
     var y = window.pageYOffset || root.scrollTop;
     var max = root.scrollHeight - window.innerHeight;
-    var p = max > 0 ? Math.min(1, Math.max(0, y / max)) : 0;
-    if (progress) { progress.style.setProperty('--progress', p.toFixed(4)); }
+    if (progress) {
+      progress.style.setProperty('--progress', max > 0 ? Math.min(1, y / max).toFixed(4) : '0');
+    }
     if (header) { header.classList.toggle('is-scrolled', y > 24); }
-    ticking = false;
   }
 
   window.addEventListener('scroll', function () {
-    if (!ticking) {
-      ticking = true;
-      window.requestAnimationFrame(updateOnScroll);
+    if (!scrollQueued) {
+      scrollQueued = true;
+      window.requestAnimationFrame(onScroll);
     }
   }, { passive: true });
-  updateOnScroll();
+  onScroll();
 
   /* ---------- 3. Mobile menu ---------- */
   var menuBtn = $('#menuToggle');
@@ -113,35 +117,42 @@
   /* ---------- 6. Scroll reveal with staggered 3D entrance ---------- */
   var revealEls = $$('.reveal');
 
-  function reveal(el) {
+  // Stagger siblings with a small delay. The delay is cleared after the entrance,
+  // so hover effects respond immediately.
+  var countByParent = new Map();
+  revealEls.forEach(function (el) {
+    var parent = el.parentElement;
+    var n = countByParent.get(parent) || 0;
+    if (!reduceMotion) { el.style.transitionDelay = Math.min(n, 3) * 90 + 'ms'; }
+    countByParent.set(parent, n + 1);
+  });
+
+  function showReveal(el) {
     el.classList.add('is-visible');
-    // Clear the stagger delay after the entrance so hover feels immediate.
-    setTimeout(function () { el.style.transitionDelay = ''; }, 1600);
+    el.addEventListener('transitionend', function clear(e) {
+      if (e.propertyName === 'transform') {
+        el.style.transitionDelay = '';
+        el.removeEventListener('transitionend', clear);
+      }
+    });
   }
 
   if (reduceMotion || !hasIO) {
-    revealEls.forEach(reveal);
+    revealEls.forEach(showReveal);
   } else {
     var revealObserver = new IntersectionObserver(function (entries, obs) {
       entries.forEach(function (en) {
         if (en.isIntersecting) {
-          reveal(en.target);
+          showReveal(en.target);
           obs.unobserve(en.target);
         }
       });
     }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' });
 
-    revealEls.forEach(function (el) {
-      var siblings = Array.prototype.filter.call(el.parentElement.children, function (c) {
-        return c.classList.contains('reveal');
-      });
-      var index = siblings.indexOf(el);
-      el.style.transitionDelay = (Math.max(0, index) % 4) * 90 + 'ms';
-      revealObserver.observe(el);
-    });
+    revealEls.forEach(function (el) { revealObserver.observe(el); });
   }
 
-  /* ---------- 7. Animated statistics (facts about this site only) ---------- */
+  /* ---------- 7. Animated statistics (facts about this website only) ---------- */
   function countUp(el) {
     var target = parseInt(el.getAttribute('data-count'), 10) || 0;
     var suffix = el.getAttribute('data-suffix') || '';
@@ -184,7 +195,6 @@
     var btn = $('.service-toggle', card);
     var detail = $('.service-detail', card);
 
-    // The toggle button is the keyboard control, so remove the card from tab order.
     card.removeAttribute('tabindex');
 
     function setOpen(open) {
@@ -211,70 +221,107 @@
     });
   });
 
-  /* ---------- 9. 3D tilt and spotlight on glass cards (mouse only) ---------- */
+  /* ---------- 9. 3D tilt and spotlight on glass cards (mouse only, batched per frame) ---------- */
   if (finePointer && !reduceMotion) {
     $$('.glass:not(.contact-form)').forEach(function (card) {
+      var frame = 0;
+      var nx = 0.5;
+      var ny = 0.5;
+
+      function paint() {
+        frame = 0;
+        card.style.setProperty('--mx', (nx * 100).toFixed(1) + '%');
+        card.style.setProperty('--my', (ny * 100).toFixed(1) + '%');
+        card.style.transform =
+          'perspective(900px) rotateX(' + ((0.5 - ny) * 7).toFixed(2) + 'deg) ' +
+          'rotateY(' + ((nx - 0.5) * 7).toFixed(2) + 'deg) translateY(-4px)';
+      }
+
       card.addEventListener('pointermove', function (e) {
         var r = card.getBoundingClientRect();
-        var x = (e.clientX - r.left) / r.width;
-        var y = (e.clientY - r.top) / r.height;
-
-        card.style.setProperty('--mx', (x * 100).toFixed(1) + '%');
-        card.style.setProperty('--my', (y * 100).toFixed(1) + '%');
-        card.style.transform =
-          'perspective(900px) rotateX(' + ((0.5 - y) * 7).toFixed(2) + 'deg) ' +
-          'rotateY(' + ((x - 0.5) * 7).toFixed(2) + 'deg) translateY(-4px)';
+        nx = (e.clientX - r.left) / r.width;
+        ny = (e.clientY - r.top) / r.height;
+        if (!frame) { frame = window.requestAnimationFrame(paint); }
       });
 
       card.addEventListener('pointerleave', function () {
+        if (frame) { window.cancelAnimationFrame(frame); frame = 0; }
         card.style.transform = '';
       });
     });
   }
 
-  /* ---------- 10. Hero orb parallax (mouse only) ---------- */
+  /* ---------- 10. Hero orb parallax (mouse only, batched per frame) ---------- */
   var hero = $('.hero');
   var orbScene = $('.orb-scene');
   if (hero && orbScene && finePointer && !reduceMotion) {
+    var heroFrame = 0;
+    var hx = 0;
+    var hy = 0;
+
+    function paintOrb() {
+      heroFrame = 0;
+      orbScene.style.transform =
+        'translate3d(' + (hx * 24).toFixed(1) + 'px,' + (hy * 24).toFixed(1) + 'px,0)';
+    }
+
     hero.addEventListener('pointermove', function (e) {
       var r = hero.getBoundingClientRect();
-      var x = (e.clientX - r.left) / r.width - 0.5;
-      var y = (e.clientY - r.top) / r.height - 0.5;
-      orbScene.style.transform =
-        'translate3d(' + (x * 24).toFixed(1) + 'px,' + (y * 24).toFixed(1) + 'px,0)';
+      hx = (e.clientX - r.left) / r.width - 0.5;
+      hy = (e.clientY - r.top) / r.height - 0.5;
+      if (!heroFrame) { heroFrame = window.requestAnimationFrame(paintOrb); }
     });
+
     hero.addEventListener('pointerleave', function () {
       orbScene.style.transform = '';
     });
   }
 
-  /* ---------- 11. Contact form ----------
-     Client-side checks improve the experience only.
-     Nothing is sent to a server: the form opens the visitor's
-     email app with the enquiry prefilled. */
+  /* ---------- 11. Pause hero animations when not visible ---------- */
+  var heroEl = $('.hero');
+  if (hasIO && heroEl) {
+    var heroObserver = new IntersectionObserver(function (entries) {
+      heroEl.classList.toggle('is-offscreen', !entries[0].isIntersecting);
+    });
+    heroObserver.observe(heroEl);
+  }
+
+  doc.addEventListener('visibilitychange', function () {
+    doc.body.classList.toggle('is-hidden', doc.hidden);
+  });
+
+  /* ---------- 12. Contact form ----------
+     Checks run in the visitor's browser to catch mistakes.
+     Submissions are sent to Formspree, which stores them in your dashboard
+     and emails you. No secret keys are used on this page. */
   var form = $('#contactForm');
   if (form) {
+    var f = form.elements;
     var fields = {
-      name: form.elements.namedItem('name'),
-      email: form.elements.namedItem('email'),
-      company: form.elements.namedItem('company'),
-      message: form.elements.namedItem('message'),
-      website: form.elements.namedItem('website')
+      name: f.namedItem('name'),
+      email: f.namedItem('email'),
+      company: f.namedItem('company'),
+      message: f.namedItem('message')
     };
+    var honeypot = f.namedItem('website');
     var statusEl = $('#formStatus');
     var submitBtn = $('#submitBtn');
     var countEl = $('#message-count');
 
     var MAX = { name: 100, email: 150, company: 120, message: 2000 };
     var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-    var RATE_LIMIT_MS = 3000;
-    var attempted = false;
-    var lastSubmit = 0;
+    var COOLDOWN_MS = 8000;
+    var TIMEOUT_MS = 15000;
 
-    // Removes control characters, trims, and optionally flattens to one line.
-    function clean(value, singleLine) {
+    var attempted = false;
+    var sending = false;
+    var lastSent = 0;
+    var configured = FORM_ENDPOINT.indexOf('YOUR_FORM_ID') === -1;
+
+    // Removes control characters. Optionally flattens to a single line.
+    function clean(value, oneLine) {
       var v = String(value || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-      if (singleLine) { v = v.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' '); }
+      if (oneLine) { v = v.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' '); }
       return v.trim();
     }
 
@@ -311,83 +358,137 @@
     };
 
     function validateField(key) {
-      var input = fields[key];
-      var errEl = $('#' + key + '-error');
       var msg = rules[key](values()[key]);
-      input.setAttribute('aria-invalid', msg ? 'true' : 'false');
+      fields[key].setAttribute('aria-invalid', msg ? 'true' : 'false');
+      var errEl = $('#' + key + '-error');
       if (errEl) { errEl.textContent = msg; }
       return !msg;
     }
 
-    // After a failed attempt, re-check each field as the visitor edits it.
+    function clearErrors() {
+      ['name', 'email', 'message'].forEach(function (key) {
+        fields[key].setAttribute('aria-invalid', 'false');
+        var errEl = $('#' + key + '-error');
+        if (errEl) { errEl.textContent = ''; }
+      });
+    }
+
+    function setStatus(msg, type) {
+      if (!statusEl) { return; }
+      statusEl.textContent = msg;
+      statusEl.className = 'form-status' + (type ? ' is-' + type : '');
+    }
+
+    function setBusy(on) {
+      sending = on;
+      if (submitBtn) {
+        submitBtn.disabled = on;
+        submitBtn.textContent = on ? 'Sending…' : 'Send enquiry';
+      }
+    }
+
+    function updateCount() {
+      if (countEl) { countEl.textContent = fields.message.value.length + ' / ' + MAX.message; }
+    }
+
+    // After a failed attempt, re-check fields as the visitor edits them.
     ['name', 'email', 'message'].forEach(function (key) {
       fields[key].addEventListener('blur', function () { if (attempted) { validateField(key); } });
       fields[key].addEventListener('input', function () { if (attempted) { validateField(key); } });
     });
-
-    // Character counter for the message field.
-    function updateCount() {
-      if (countEl) { countEl.textContent = fields.message.value.length + ' / ' + MAX.message; }
-    }
     fields.message.addEventListener('input', updateCount);
     updateCount();
 
+    // Used only until Formspree is configured: opens the visitor's email app.
+    function openMailFallback(v) {
+      var body =
+        'Name: ' + v.name + '\n' +
+        'Email: ' + v.email + '\n' +
+        'Company: ' + (v.company || 'Not provided') + '\n\n' +
+        'Project requirements:\n' + v.message;
+      setStatus('Opening your email app…', '');
+      window.location.href = 'mailto:' + CONTACT_EMAIL +
+        '?subject=' + encodeURIComponent('Project enquiry from ' + v.name) +
+        '&body=' + encodeURIComponent(body);
+    }
+
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (sending) { return; }
       attempted = true;
 
-      // Honeypot: real visitors never see or fill this field.
-      if (fields.website && fields.website.value) {
-        if (statusEl) { statusEl.textContent = 'Thank you. Your enquiry has been prepared.'; }
+      // Honeypot: real visitors never see this field. If it is filled, pretend success.
+      if (honeypot && honeypot.value) {
+        setStatus('Thank you. Your enquiry has been received.', 'success');
+        form.reset();
+        updateCount();
         return;
       }
 
-      var now = Date.now();
-      if (now - lastSubmit < RATE_LIMIT_MS) {
-        if (statusEl) { statusEl.textContent = 'Please wait a moment before submitting again.'; }
+      if (Date.now() - lastSent < COOLDOWN_MS) {
+        setStatus('Your enquiry was just sent. Please wait a moment before sending another.', 'error');
         return;
       }
 
-      var validName = validateField('name');
-      var validEmail = validateField('email');
-      var validMessage = validateField('message');
+      var okName = validateField('name');
+      var okEmail = validateField('email');
+      var okMessage = validateField('message');
 
-      if (!(validName && validEmail && validMessage)) {
-        if (statusEl) { statusEl.textContent = 'Please correct the highlighted fields.'; }
+      if (!(okName && okEmail && okMessage)) {
+        setStatus('Please correct the highlighted fields.', 'error');
         var firstInvalid = form.querySelector('[aria-invalid="true"]');
         if (firstInvalid) { firstInvalid.focus(); }
         return;
       }
 
       var v = values();
-      var subject = 'Project enquiry from ' + v.name;
-      var body =
-        'Name: ' + v.name + '\n' +
-        'Email: ' + v.email + '\n' +
-        'Company: ' + (v.company || 'Not provided') + '\n\n' +
-        'Project requirements:\n' + v.message + '\n\n' +
-        '---\nSent from the aura-labs.in contact form';
 
-      var href = 'mailto:auralab.off@gmail.com' +
-        '?subject=' + encodeURIComponent(subject) +
-        '&body=' + encodeURIComponent(body);
-
-      lastSubmit = now;
-      if (submitBtn) { submitBtn.disabled = true; }
-      if (statusEl) {
-        statusEl.textContent = 'Opening your email app. If nothing opens, write to auralab.off@gmail.com directly.';
+      if (!configured) {
+        openMailFallback(v);
+        return;
       }
 
-      window.location.href = href;
+      setBusy(true);
+      setStatus('Sending your enquiry…', '');
 
-      setTimeout(function () {
-        if (submitBtn) { submitBtn.disabled = false; }
-      }, RATE_LIMIT_MS);
-    });
+      var data = new FormData();
+      data.append('name', v.name);
+      data.append('email', v.email);
+      data.append('company', v.company);
+      data.append('message', v.message);
+      data.append('_replyto', v.email);
+      data.append('_subject', 'New AURA LABS enquiry from ' + v.name);
 
-    // Re-enable the button when the visitor returns from the email app.
-    window.addEventListener('pageshow', function () {
-      if (submitBtn) { submitBtn.disabled = false; }
+      var controller = ('AbortController' in window) ? new AbortController() : null;
+      var timer = controller
+        ? setTimeout(function () { controller.abort(); }, TIMEOUT_MS)
+        : null;
+
+      fetch(FORM_ENDPOINT, {
+        method: 'POST',
+        body: data,
+        headers: { 'Accept': 'application/json' },
+        referrerPolicy: 'strict-origin-when-cross-origin',
+        signal: controller ? controller.signal : undefined
+      })
+        .then(function (res) {
+          if (!res.ok) { throw new Error('Request failed: ' + res.status); }
+          return res;
+        })
+        .then(function () {
+          lastSent = Date.now();
+          form.reset();
+          clearErrors();
+          updateCount();
+          setStatus('Thank you. Your enquiry has been sent. We will reply to ' + v.email + ' shortly.', 'success');
+        })
+        .catch(function () {
+          setStatus('We could not send your enquiry. Please try again, or email ' + CONTACT_EMAIL + ' directly.', 'error');
+        })
+        .then(function () {
+          if (timer) { clearTimeout(timer); }
+          setBusy(false);
+        });
     });
   }
 })();
